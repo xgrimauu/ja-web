@@ -1,0 +1,8 @@
+org = "com.xavi"
+name = "ja-web"
+java = 25
+
+[lint]
+unused-import = "error"
+wildcard-import = "error"
+rawtypes = "error"
