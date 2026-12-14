@@ -33,6 +33,12 @@ Java is a fast, capable language hidden under twenty years of build-tool and fra
 
 ## Usage
 
+Install [ja](https://github.com/xgrimauu/ja) on macOS or Linux with JDK 25 if it is not installed yet:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xgrimauu/ja/main/install.sh | sh
+```
+
 Add `ja-web` as a local or pinned Git source dependency in `ja.toml`:
 
 ```sh
@@ -127,7 +133,7 @@ All numbers below were measured locally on Apple Silicon with Temurin JDK 25.0.2
 | In-memory multi-param JSON POST through `HttpApp.handle` | 545 ns per operation |
 | Cold JVM boot to first HTTP 200 | 102.7 ms |
 | Loopback throughput at 64 concurrent keep-alive clients | 157,407 req/s, within 6% of raw `jdk.httpserver` |
-| Library footprint | 17 Java files, 0 external JARs |
+| Library footprint | 17 Java files, 72.6 KiB, 0 external JARs |
 
 ## Drawbacks and what larger frameworks have that ja-web does not
 
