@@ -2,6 +2,7 @@ package web;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -21,12 +22,12 @@ class ParamAndRequestTest {
                 .withHeader("X-Dealer-Id", "dealer-1")
                 .withHeader("Content-Type", "text/plain; charset=UTF-8");
 
-        assert request.query("status").asEnumOrNull(JobStatus.class) == JobStatus.DONE;
+        assert request.query("status").asEnum(JobStatus.class).equals(Optional.of(JobStatus.DONE));
         assert request.query("dealerId").notBlank().equals("dealer-1");
         assert request.query("missing").orNull() == null;
         assert request.query("missing").orDefault("fallback").equals("fallback");
-        assert request.query("from").asDateTimeOrNull().equals(LocalDateTime.of(2026, 5, 1, 10, 15, 30));
-        assert request.query("to").asDateTimeOrNull() == null;
+        assert request.query("from").orNull(LocalDateTime::parse).equals(LocalDateTime.of(2026, 5, 1, 10, 15, 30));
+        assert request.query("to").orNull(LocalDateTime::parse) == null;
         assert request.query("page").asInt(0) == 3;
         assert request.query("size").asInt(25) == 25;
         assert request.query("dryRun").asBoolean(false);
@@ -44,8 +45,8 @@ class ParamAndRequestTest {
         assertBadRequest(() -> request.query("blank").notBlank());
         assertBadRequest(() -> request.query("dryRun").asBoolean(false));
         assertBadRequest(() -> request.query("page").asInt(0));
-        assertBadRequest(() -> request.query("status").asEnumOrNull(JobStatus.class));
-        assertBadRequest(() -> request.query("from").asDateTimeOrNull());
+        assertBadRequest(() -> request.query("status").asEnum(JobStatus.class));
+        assertBadRequest(() -> request.query("from").orNull(LocalDateTime::parse));
         assertBadRequest(() -> request.query("missing").requiredList());
         assertBadRequest(() -> request.header("X-Missing").required());
         assertBadRequest(() -> Request.get("/test?q=%ZZ"));
@@ -64,6 +65,10 @@ class ParamAndRequestTest {
         Request textRequest = Request.post("/webhook").withTextBody("hello-webhook");
         assert textRequest.hasContentType("text/plain");
         assert textRequest.bodyText().equals("hello-webhook");
+
+        Request jsonRequest = Request.post("/jobs").withJsonBody("{\"vehicleId\":\"veh-9\"}");
+        assert jsonRequest.hasContentType("application/json");
+        assert jsonRequest.bodyText().equals("{\"vehicleId\":\"veh-9\"}");
 
         Request customDecoded = Request.post("/custom")
                 .withRawBody("raw-bytes".getBytes(StandardCharsets.UTF_8));
@@ -89,6 +94,18 @@ class ParamAndRequestTest {
         Response missing204 = Response.okOrNoContent(Optional.empty());
         assert missing204 instanceof Response.Empty;
         assert missing204.status() == 204;
+
+        Response rawJson = Response.rawJson(200, "{\"ok\":true}");
+        assert rawJson instanceof Response.Text text
+                && text.contentType().equals(Response.JSON_CONTENT_TYPE)
+                && text.body().equals("{\"ok\":true}");
+
+        byte[] source = new byte[]{1, 2, 3};
+        Response withHeader = Response.bytes(200, "application/octet-stream", source).withHeader("X-Test", "1");
+        source[0] = 9;
+        assert withHeader instanceof Response.Bytes bytes
+                && Arrays.equals(bytes.body(), new byte[]{1, 2, 3})
+                && bytes.headers().first("X-Test").equals(Optional.of("1"));
 
         boolean rejectedOptional = false;
         try {

@@ -9,9 +9,11 @@ import static web.Routes.post;
 
 class HttpAppTest {
 
-    private static final AttributeKey<String> DEALER_KEY = AttributeKey.of("dealerId");
+    private static final Request.AttributeKey<String> DEALER_KEY = Request.AttributeKey.of("dealerId");
 
     static final class InsufficientCreditsException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
         InsufficientCreditsException(String message) {
             super(message);
         }
@@ -143,5 +145,35 @@ class HttpAppTest {
         Response wrongMethod = app.handle(Request.delete("/health"));
         assert wrongMethod.status() == 405;
         assert wrongMethod.headers().first("Allow").equals(Optional.of("GET"));
+    }
+
+    void testCustomErrorPolicyReturningNullPreservesDefaults() {
+        ErrorPolicy custom = (request, error) -> switch (error) {
+            case InsufficientCreditsException credits ->
+                    Response.problem(402, "Payment Required", credits.getMessage());
+            default -> null;
+        };
+
+        Router router = Router.of(Routes.of(
+                get("/credits", request -> {
+                    throw new InsufficientCreditsException("No credits");
+                }),
+                get("/too-large", request -> {
+                    throw new JaServer.PayloadTooLargeException(64);
+                }),
+                get("/bad", request -> {
+                    throw new BadRequestException("Missing field");
+                }),
+                get("/boom", request -> {
+                    throw new IllegalStateException("Unexpected");
+                })
+        ));
+
+        HttpApp app = HttpApp.of(ServerConfig.defaults().withErrorPolicy(custom), router);
+
+        assert app.handle(Request.get("/credits")).status() == 402;
+        assert app.handle(Request.get("/too-large")).status() == 413;
+        assert app.handle(Request.get("/bad")).status() == 400;
+        assert app.handle(Request.get("/boom")).status() == 500;
     }
 }

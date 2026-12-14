@@ -17,10 +17,13 @@ public final class HttpApp {
     private HttpApp(ServerConfig config, Router router) {
         this.config = Objects.requireNonNull(config, "config must not be null");
         this.router = Objects.requireNonNull(router, "router must not be null");
-        this.compiledRouteHandlers = new IdentityHashMap<>(router.routes().size());
+        Map<Route, Handler> compiled = new IdentityHashMap<>();
         for (Route route : router.routes()) {
-            this.compiledRouteHandlers.put(route, applyMiddleware(route.handler(), route.middleware()));
+            if (!route.middleware().isEmpty()) {
+                compiled.put(route, applyMiddleware(route.handler(), route.middleware()));
+            }
         }
+        this.compiledRouteHandlers = compiled.isEmpty() ? Map.of() : compiled;
         Handler errorGuardedDispatch = request -> {
             try {
                 return dispatch(request);
@@ -61,19 +64,15 @@ public final class HttpApp {
     Response mapError(Request request, Throwable error) {
         try {
             Response mapped = config.errorPolicy().map(request, error);
-            if (mapped != null) {
-                return mapped;
-            }
+            return mapped != null ? mapped : ErrorPolicy.defaults().map(request, error);
         } catch (Throwable policyFailure) {
             error.addSuppressed(policyFailure);
+            return Response.problem(500, "Internal Server Error", "Internal server error");
         }
-        return Response.rawJson(
-                500,
-                ErrorJson.encode(new ErrorBody(500, "Internal Server Error", "Internal server error")));
     }
 
     private Response dispatch(Request request) throws Exception {
-        Router.Match match = router.match(request.method(), request.rawPath());
+        Router.Match match = router.matchNormalized(request.method(), request.path());
         return switch (match) {
             case Router.Match.NotFound() ->
                     Response.problem(404, "Not Found", "No route for " + request.method() + " " + request.path());

@@ -9,7 +9,7 @@ public interface ErrorPolicy {
         return (request, error) -> switch (error) {
             case BadRequestException badRequest ->
                     Response.problem(400, "Bad Request", badRequest.getMessage());
-            case PayloadTooLargeException tooLarge ->
+            case JaServer.PayloadTooLargeException tooLarge ->
                     Response.problem(413, "Payload Too Large", tooLarge.getMessage());
             default ->
                     Response.problem(500, "Internal Server Error", "Internal server error");

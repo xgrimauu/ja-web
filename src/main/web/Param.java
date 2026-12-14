@@ -1,7 +1,5 @@
 package web;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -14,10 +12,6 @@ public record Param(String kind, String name, List<String> values) {
         Objects.requireNonNull(kind, "kind must not be null");
         Objects.requireNonNull(name, "name must not be null");
         values = values == null ? List.of() : List.copyOf(values);
-    }
-
-    public boolean isPresent() {
-        return !values.isEmpty();
     }
 
     public String required() {
@@ -72,18 +66,6 @@ public record Param(String kind, String name, List<String> values) {
         return optional(Integer::parseInt).orElse(defaultValue);
     }
 
-    public long requiredLong() {
-        return required(Long::parseLong);
-    }
-
-    public long asLong(long defaultValue) {
-        return optional(Long::parseLong).orElse(defaultValue);
-    }
-
-    public boolean requiredBoolean() {
-        return required(Param::parseStrictBoolean);
-    }
-
     public boolean asBoolean(boolean defaultValue) {
         return optional(Param::parseStrictBoolean).orElse(defaultValue);
     }
@@ -96,22 +78,6 @@ public record Param(String kind, String name, List<String> values) {
     public <E extends Enum<E>> Optional<E> asEnum(Class<E> enumType) {
         Objects.requireNonNull(enumType, "enumType must not be null");
         return optional(raw -> Enum.valueOf(enumType, raw));
-    }
-
-    public <E extends Enum<E>> E asEnumOrNull(Class<E> enumType) {
-        return asEnum(enumType).orElse(null);
-    }
-
-    public LocalDateTime requiredDateTime() {
-        return required(raw -> LocalDateTime.parse(raw, DateTimeFormatter.ISO_DATE_TIME));
-    }
-
-    public Optional<LocalDateTime> asDateTime() {
-        return optional(raw -> LocalDateTime.parse(raw, DateTimeFormatter.ISO_DATE_TIME));
-    }
-
-    public LocalDateTime asDateTimeOrNull() {
-        return asDateTime().orElse(null);
     }
 
     public List<String> asList() {

@@ -56,9 +56,8 @@ public final class InventoryController {
 
 ```java
 ErrorPolicy errors = (req, err) -> switch (err) {
-    case BadRequestException e -> Response.problem(400, "Bad Request", e.getMessage());
     case InsufficientCreditsException e -> Response.problem(402, "Payment Required", e.getMessage());
-    default -> Response.problem(500, "Internal Server Error", "Internal server error");
+    default -> null; // falls back to ErrorPolicy.defaults() for 400, 413, and 500
 };
 
 ServerConfig config = ServerConfig.defaults(jsonCodec)

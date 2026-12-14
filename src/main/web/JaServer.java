@@ -19,8 +19,25 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class JaServer implements AutoCloseable {
 
+    public static final class PayloadTooLargeException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        private final long maxBodyBytes;
+
+        public PayloadTooLargeException(long maxBodyBytes) {
+            super("Request body exceeds maximum size of " + maxBodyBytes + " bytes");
+            this.maxBodyBytes = maxBodyBytes;
+        }
+
+        public long maxBodyBytes() {
+            return maxBodyBytes;
+        }
+    }
+
     private static final int READ_BUFFER_SIZE = 8192;
-    private static final byte[] EMPTY_BYTES = new byte[0];
+    private static final byte[] SERIALIZATION_ERROR_JSON =
+            new Response.ErrorBody(500, "Internal Server Error", "Failed to serialize response").toJsonBytes();
 
     private final HttpApp app;
     private final HttpServer httpServer;
@@ -35,10 +52,6 @@ public final class JaServer implements AutoCloseable {
 
     public static JaServer start(ServerConfig config, Router router) throws IOException {
         return start(HttpApp.of(config, router));
-    }
-
-    public static JaServer start(ServerConfig config, Routes... groups) throws IOException {
-        return start(HttpApp.of(config, groups));
     }
 
     public static JaServer start(HttpApp app) throws IOException {
@@ -56,10 +69,6 @@ public final class JaServer implements AutoCloseable {
 
     public int port() {
         return httpServer.getAddress().getPort();
-    }
-
-    public HttpApp app() {
-        return app;
     }
 
     public void stop() {
@@ -81,44 +90,37 @@ public final class JaServer implements AutoCloseable {
 
     private void handleExchange(HttpExchange exchange) {
         try {
-            Optional<HttpMethod> parsedMethod = HttpMethod.parse(exchange.getRequestMethod());
-            if (parsedMethod.isEmpty()) {
+            HttpMethod method = HttpMethod.parseOrNull(exchange.getRequestMethod());
+            if (method == null) {
                 writeResponse(
                         exchange,
                         null,
-                        Response.rawJson(
-                                501,
-                                ErrorJson.encode(new ErrorBody(
-                                        501,
-                                        "Not Implemented",
-                                        "Unsupported HTTP method: " + exchange.getRequestMethod()))),
+                        Response.problem(501, "Not Implemented", "Unsupported HTTP method: " + exchange.getRequestMethod()),
+                        false,
                         false);
                 return;
             }
 
-            HttpMethod method = parsedMethod.get();
             String rawPath = exchange.getRequestURI().getRawPath();
             String rawQuery = exchange.getRequestURI().getRawQuery();
             Headers requestHeaders = Headers.of(exchange.getRequestHeaders());
 
             Request request;
             try {
-                Map<String, List<String>> queryParams = UrlCoding.parseQuery(rawQuery);
+                Map<String, List<String>> queryParams = Request.parseQuery(rawQuery);
                 byte[] bodyBytes = readBoundedBody(exchange, requestHeaders, app.config().maxBodyBytes());
-                Body body = bodyBytes.length == 0
-                        ? Body.EMPTY
-                        : new Body.Raw(bodyBytes, app.config().jsonCodec());
-                request = new Request(method, rawPath, null, Map.of(), queryParams, requestHeaders, body, Map.of());
+                request = Request.fromExchange(
+                        method, rawPath, queryParams, requestHeaders, bodyBytes, app.config().jsonCodec());
             } catch (Throwable intakeError) {
-                Request partialRequest = new Request(
-                        method, rawPath, null, Map.of(), Map.of(), requestHeaders, Body.EMPTY, Map.of());
+                Request partialRequest = Request.fromExchange(
+                        method, rawPath, Map.of(), requestHeaders, Request.EMPTY_BYTES, null);
                 Response errorResponse = app.mapError(partialRequest, intakeError);
-                writeResponse(exchange, partialRequest, errorResponse, method == HttpMethod.HEAD);
+                writeResponse(exchange, partialRequest, errorResponse, method == HttpMethod.HEAD, false);
                 return;
             }
 
             Response response = app.handle(request);
-            writeResponse(exchange, request, response, method == HttpMethod.HEAD);
+            writeResponse(exchange, request, response, method == HttpMethod.HEAD, true);
         } catch (IOException ignored) {
             // Client disconnected before response finished.
         } finally {
@@ -126,9 +128,15 @@ public final class JaServer implements AutoCloseable {
         }
     }
 
-    private void writeResponse(HttpExchange exchange, Request request, Response response, boolean headOnly)
-            throws IOException {
+    private void writeResponse(
+            HttpExchange exchange,
+            Request request,
+            Response response,
+            boolean headOnly,
+            boolean allowErrorMapping) throws IOException {
         Response finalResponse = response != null ? response : Response.noContent();
+        int status = finalResponse.status();
+        Headers headers = finalResponse.headers();
         byte[] payloadBytes;
         String contentType;
 
@@ -150,61 +158,30 @@ public final class JaServer implements AutoCloseable {
                     payloadBytes = encodeJsonBody(jsonResponse.body());
                     contentType = Response.JSON_CONTENT_TYPE;
                 } catch (Throwable encodeError) {
-                    Response fallback = request != null
-                            ? app.mapError(request, encodeError)
-                            : Response.rawJson(
-                                    500,
-                                    ErrorJson.encode(new ErrorBody(
-                                            500,
-                                            "Internal Server Error",
-                                            "Failed to serialize response")));
-                    writeFallbackResponse(exchange, fallback, headOnly);
-                    return;
+                    if (allowErrorMapping && request != null) {
+                        writeResponse(exchange, request, app.mapError(request, encodeError), headOnly, false);
+                        return;
+                    }
+                    status = 500;
+                    headers = Headers.EMPTY;
+                    payloadBytes = SERIALIZATION_ERROR_JSON;
+                    contentType = Response.JSON_CONTENT_TYPE;
                 }
             }
         }
 
-        sendHeadersAndBody(exchange, finalResponse.status(), finalResponse.headers(), contentType, payloadBytes, headOnly);
-    }
-
-    private void writeFallbackResponse(HttpExchange exchange, Response fallback, boolean headOnly) throws IOException {
-        byte[] payloadBytes;
-        String contentType;
-        switch (fallback) {
-            case Response.Empty empty -> {
-                payloadBytes = null;
-                contentType = null;
-            }
-            case Response.Bytes bytesResponse -> {
-                payloadBytes = bytesResponse.internalBytes();
-                contentType = bytesResponse.contentType();
-            }
-            case Response.Text textResponse -> {
-                payloadBytes = textResponse.body().getBytes(StandardCharsets.UTF_8);
-                contentType = textResponse.contentType();
-            }
-            case Response.Json jsonResponse -> {
-                try {
-                    payloadBytes = encodeJsonBody(jsonResponse.body());
-                } catch (Throwable ignored) {
-                    payloadBytes = ErrorJson.encode(
-                            new ErrorBody(500, "Internal Server Error", "Failed to serialize response"));
-                }
-                contentType = Response.JSON_CONTENT_TYPE;
-            }
-        }
-        sendHeadersAndBody(exchange, fallback.status(), fallback.headers(), contentType, payloadBytes, headOnly);
+        sendHeadersAndBody(exchange, status, headers, contentType, payloadBytes, headOnly);
     }
 
     private byte[] encodeJsonBody(Object body) {
+        if (body instanceof Response.ErrorBody errorBody) {
+            return errorBody.toJsonBytes();
+        }
         JsonCodec codec = app.config().jsonCodec();
-        if (codec != null) {
-            return codec.write(body);
+        if (codec == null) {
+            throw new IllegalStateException("ServerConfig has no JsonCodec configured");
         }
-        if (body instanceof ErrorBody errorBody) {
-            return ErrorJson.encode(errorBody);
-        }
-        throw new IllegalStateException("ServerConfig has no JsonCodec configured");
+        return codec.write(body);
     }
 
     private static void sendHeadersAndBody(
@@ -214,20 +191,21 @@ public final class JaServer implements AutoCloseable {
             String defaultContentType,
             byte[] payloadBytes,
             boolean headOnly) throws IOException {
-        for (Map.Entry<String, List<String>> entry : headers.asMap().entrySet()) {
-            for (String value : entry.getValue()) {
-                exchange.getResponseHeaders().add(entry.getKey(), value);
+        var responseHeaders = exchange.getResponseHeaders();
+        headers.forEach((name, values) -> {
+            for (String value : values) {
+                responseHeaders.add(name, value);
             }
-        }
+        });
         if (defaultContentType != null && !headers.contains("Content-Type")) {
-            exchange.getResponseHeaders().set("Content-Type", defaultContentType);
+            responseHeaders.set("Content-Type", defaultContentType);
         }
         if (payloadBytes == null || payloadBytes.length == 0) {
             exchange.sendResponseHeaders(status, -1);
             return;
         }
         if (headOnly) {
-            exchange.getResponseHeaders().set("Content-Length", String.valueOf(payloadBytes.length));
+            responseHeaders.set("Content-Length", String.valueOf(payloadBytes.length));
             exchange.sendResponseHeaders(status, -1);
             return;
         }
@@ -241,14 +219,14 @@ public final class JaServer implements AutoCloseable {
         Optional<String> contentLengthHeader = headers.first("Content-Length");
         Optional<String> transferEncodingHeader = headers.first("Transfer-Encoding");
         if (contentLengthHeader.isEmpty() && transferEncodingHeader.isEmpty()) {
-            return EMPTY_BYTES;
+            return Request.EMPTY_BYTES;
         }
         int initialCapacity = 256;
         if (contentLengthHeader.isPresent()) {
             try {
                 long declaredLength = Long.parseLong(contentLengthHeader.get().trim());
                 if (declaredLength == 0) {
-                    return EMPTY_BYTES;
+                    return Request.EMPTY_BYTES;
                 }
                 if (declaredLength > maxBodyBytes) {
                     throw new PayloadTooLargeException(maxBodyBytes);
@@ -274,7 +252,7 @@ public final class JaServer implements AutoCloseable {
                 }
                 buffer.write(chunk, 0, bytesRead);
             }
-            return totalRead == 0 ? EMPTY_BYTES : buffer.toByteArray();
+            return totalRead == 0 ? Request.EMPTY_BYTES : buffer.toByteArray();
         }
     }
 }

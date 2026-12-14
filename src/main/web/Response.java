@@ -14,6 +14,55 @@ public sealed interface Response permits Response.Json, Response.Empty, Response
 
     Headers headers();
 
+    record ErrorBody(int status, String title, String detail) {
+
+        byte[] toJsonBytes() {
+            return toJsonString().getBytes(StandardCharsets.UTF_8);
+        }
+
+        String toJsonString() {
+            StringBuilder builder = new StringBuilder(96);
+            builder.append("{\"status\":").append(status);
+            builder.append(",\"title\":");
+            appendJsonString(builder, title);
+            builder.append(",\"detail\":");
+            appendJsonString(builder, detail);
+            builder.append('}');
+            return builder.toString();
+        }
+
+        private static void appendJsonString(StringBuilder builder, String value) {
+            if (value == null) {
+                builder.append("null");
+                return;
+            }
+            builder.append('"');
+            for (int index = 0; index < value.length(); index++) {
+                char ch = value.charAt(index);
+                switch (ch) {
+                    case '"' -> builder.append("\\\"");
+                    case '\\' -> builder.append("\\\\");
+                    case '\b' -> builder.append("\\b");
+                    case '\f' -> builder.append("\\f");
+                    case '\n' -> builder.append("\\n");
+                    case '\r' -> builder.append("\\r");
+                    case '\t' -> builder.append("\\t");
+                    default -> {
+                        if (ch < 0x20) {
+                            final String hexDigits = "0123456789abcdef";
+                            builder.append("\\u00")
+                                    .append(hexDigits.charAt((ch >> 4) & 0xf))
+                                    .append(hexDigits.charAt(ch & 0xf));
+                        } else {
+                            builder.append(ch);
+                        }
+                    }
+                }
+            }
+            builder.append('"');
+        }
+    }
+
     record Json(int status, Object body, Headers headers) implements Response {
         public Json {
             Objects.requireNonNull(body, "body must not be null");
@@ -31,20 +80,76 @@ public sealed interface Response permits Response.Json, Response.Empty, Response
         }
     }
 
-    record Bytes(int status, String contentType, byte[] body, Headers headers) implements Response {
-        public Bytes {
-            Objects.requireNonNull(contentType, "contentType must not be null");
-            body = body == null ? new byte[0] : Arrays.copyOf(body, body.length);
-            headers = headers != null ? headers : Headers.EMPTY;
+    final class Bytes implements Response {
+
+        private final int status;
+        private final String contentType;
+        private final byte[] body;
+        private final Headers headers;
+
+        public Bytes(int status, String contentType, byte[] body, Headers headers) {
+            this(
+                    status,
+                    headers != null ? headers : Headers.EMPTY,
+                    Objects.requireNonNull(contentType, "contentType must not be null"),
+                    (body == null || body.length == 0) ? Request.EMPTY_BYTES : Arrays.copyOf(body, body.length));
+        }
+
+        private Bytes(int status, Headers headers, String contentType, byte[] trustedBody) {
+            this.status = status;
+            this.headers = headers;
+            this.contentType = contentType;
+            this.body = trustedBody;
         }
 
         @Override
+        public int status() {
+            return status;
+        }
+
+        public String contentType() {
+            return contentType;
+        }
+
         public byte[] body() {
-            return Arrays.copyOf(body, body.length);
+            return body.length == 0 ? Request.EMPTY_BYTES : Arrays.copyOf(body, body.length);
+        }
+
+        @Override
+        public Headers headers() {
+            return headers;
         }
 
         byte[] internalBytes() {
             return body;
+        }
+
+        Bytes withHeaders(Headers updatedHeaders) {
+            return new Bytes(status, updatedHeaders, contentType, body);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            return other instanceof Bytes otherBytes
+                    && status == otherBytes.status
+                    && contentType.equals(otherBytes.contentType)
+                    && Arrays.equals(body, otherBytes.body)
+                    && headers.equals(otherBytes.headers);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(status, contentType, headers);
+            return 31 * result + Arrays.hashCode(body);
+        }
+
+        @Override
+        public String toString() {
+            return "Bytes[status=" + status + ", contentType=" + contentType
+                    + ", length=" + body.length + ", headers=" + headers + "]";
         }
     }
 
@@ -102,7 +207,7 @@ public sealed interface Response permits Response.Json, Response.Empty, Response
 
     static Response rawJson(int status, String utf8Json) {
         Objects.requireNonNull(utf8Json, "utf8Json must not be null");
-        return new Bytes(status, JSON_CONTENT_TYPE, utf8Json.getBytes(StandardCharsets.UTF_8), Headers.EMPTY);
+        return new Text(status, JSON_CONTENT_TYPE, utf8Json, Headers.EMPTY);
     }
 
     static Response text(int status, String body) {
@@ -128,28 +233,23 @@ public sealed interface Response permits Response.Json, Response.Empty, Response
     }
 
     default Response withHeader(String name, String value) {
-        return switch (this) {
-            case Json(int code, Object payload, Headers current) ->
-                    new Json(code, payload, current.with(name, value));
-            case Empty(int code, Headers current) ->
-                    new Empty(code, current.with(name, value));
-            case Bytes bytesResponse ->
-                    new Bytes(bytesResponse.status(), bytesResponse.contentType(), bytesResponse.internalBytes(), bytesResponse.headers().with(name, value));
-            case Text(int code, String type, String payload, Headers current) ->
-                    new Text(code, type, payload, current.with(name, value));
-        };
+        return withHeaders(headers().with(name, value));
     }
 
     default Response addHeader(String name, String value) {
+        return withHeaders(headers().add(name, value));
+    }
+
+    private Response withHeaders(Headers updatedHeaders) {
         return switch (this) {
-            case Json(int code, Object payload, Headers current) ->
-                    new Json(code, payload, current.add(name, value));
-            case Empty(int code, Headers current) ->
-                    new Empty(code, current.add(name, value));
+            case Json(int code, Object payload, Headers ignored) ->
+                    new Json(code, payload, updatedHeaders);
+            case Empty(int code, Headers ignored) ->
+                    new Empty(code, updatedHeaders);
             case Bytes bytesResponse ->
-                    new Bytes(bytesResponse.status(), bytesResponse.contentType(), bytesResponse.internalBytes(), bytesResponse.headers().add(name, value));
-            case Text(int code, String type, String payload, Headers current) ->
-                    new Text(code, type, payload, current.add(name, value));
+                    bytesResponse.withHeaders(updatedHeaders);
+            case Text(int code, String type, String payload, Headers ignored) ->
+                    new Text(code, type, payload, updatedHeaders);
         };
     }
 }

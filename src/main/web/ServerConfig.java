@@ -1,7 +1,6 @@
 package web;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -82,20 +81,13 @@ public record ServerConfig(
 
     public ServerConfig withMiddleware(Middleware... globalMiddleware) {
         Objects.requireNonNull(globalMiddleware, "middleware must not be null");
-        List<Middleware> validated = new ArrayList<>(globalMiddleware.length);
-        for (Middleware item : globalMiddleware) {
-            validated.add(Objects.requireNonNull(item, "middleware entry must not be null"));
-        }
-        return new ServerConfig(host, port, backlog, maxBodyBytes, shutdownGrace, jsonCodec, validated, errorPolicy);
+        return withMiddleware(List.of(globalMiddleware));
     }
 
     public ServerConfig withMiddleware(List<Middleware> globalMiddleware) {
         Objects.requireNonNull(globalMiddleware, "middleware must not be null");
-        List<Middleware> validated = new ArrayList<>(globalMiddleware.size());
-        for (Middleware item : globalMiddleware) {
-            validated.add(Objects.requireNonNull(item, "middleware entry must not be null"));
-        }
-        return new ServerConfig(host, port, backlog, maxBodyBytes, shutdownGrace, jsonCodec, validated, errorPolicy);
+        return new ServerConfig(
+                host, port, backlog, maxBodyBytes, shutdownGrace, jsonCodec, List.copyOf(globalMiddleware), errorPolicy);
     }
 
     public ServerConfig withErrorPolicy(ErrorPolicy newErrorPolicy) {

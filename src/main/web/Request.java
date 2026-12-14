@@ -1,7 +1,9 @@
 package web;
 
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -9,11 +11,50 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class Request {
+
+    static final byte[] EMPTY_BYTES = new byte[0];
+
+    public static final class AttributeKey<T> {
+
+        private final String name;
+
+        private AttributeKey(String name) {
+            this.name = Objects.requireNonNull(name, "attribute key name must not be null");
+        }
+
+        public static <T> AttributeKey<T> of(String name) {
+            return new AttributeKey<>(name);
+        }
+
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public String toString() {
+            return "AttributeKey[" + name + "]";
+        }
+    }
+
+    private sealed interface Body permits Body.Empty, Body.Raw, Body.Parsed {
+        Body EMPTY = new Empty();
+
+        record Empty() implements Body {
+        }
+
+        record Raw(byte[] bytes, JsonCodec codec) implements Body {
+        }
+
+        record Parsed(Object value) implements Body {
+            public Parsed {
+                Objects.requireNonNull(value, "parsed body value must not be null");
+            }
+        }
+    }
 
     private final HttpMethod method;
     private final String rawPath;
@@ -25,26 +66,48 @@ public final class Request {
     private final Body body;
     private final Map<AttributeKey<?>, Object> attributes;
 
-    public Request(
+    private Request(
             HttpMethod method,
             String rawPath,
+            String path,
             String routePattern,
             Map<String, String> pathParams,
             Map<String, List<String>> queryParams,
             Headers headers,
             Body body,
             Map<AttributeKey<?>, Object> attributes) {
-        this.method = Objects.requireNonNull(method, "method must not be null");
-        this.rawPath = rawPath == null || rawPath.isEmpty() ? "/" : rawPath;
-        this.path = UrlCoding.normalizePath(this.rawPath);
+        this.method = method;
+        this.rawPath = rawPath;
+        this.path = path;
         this.routePattern = routePattern;
-        this.pathParams = pathParams == null || pathParams.isEmpty() ? Map.of() : Map.copyOf(pathParams);
-        this.queryParams = copyQueryParams(queryParams);
-        this.headers = headers != null ? headers : Headers.EMPTY;
-        this.body = body != null ? body : Body.EMPTY;
-        this.attributes = attributes == null || attributes.isEmpty()
-                ? Map.of()
-                : Collections.unmodifiableMap(new HashMap<>(attributes));
+        this.pathParams = pathParams;
+        this.queryParams = queryParams;
+        this.headers = headers;
+        this.body = body;
+        this.attributes = attributes;
+    }
+
+    static Request fromExchange(
+            HttpMethod method,
+            String rawPath,
+            Map<String, List<String>> queryParams,
+            Headers headers,
+            byte[] bodyBytes,
+            JsonCodec codec) {
+        String safeRawPath = (rawPath == null || rawPath.isEmpty()) ? "/" : rawPath;
+        Body requestBody = (bodyBytes == null || bodyBytes.length == 0)
+                ? Body.EMPTY
+                : new Body.Raw(bodyBytes, codec);
+        return new Request(
+                method,
+                safeRawPath,
+                Router.normalizePath(safeRawPath),
+                null,
+                Map.of(),
+                queryParams,
+                headers,
+                requestBody,
+                Map.of());
     }
 
     public static Request of(HttpMethod method, String pathWithOptionalQuery) {
@@ -53,12 +116,14 @@ public final class Request {
         int queryIndex = pathWithOptionalQuery.indexOf('?');
         String rawPath = queryIndex >= 0 ? pathWithOptionalQuery.substring(0, queryIndex) : pathWithOptionalQuery;
         String rawQuery = queryIndex >= 0 ? pathWithOptionalQuery.substring(queryIndex + 1) : null;
+        String safeRawPath = rawPath.isEmpty() ? "/" : rawPath;
         return new Request(
                 method,
-                rawPath,
+                safeRawPath,
+                Router.normalizePath(safeRawPath),
                 null,
                 Map.of(),
-                UrlCoding.parseQuery(rawQuery),
+                parseQuery(rawQuery),
                 Headers.EMPTY,
                 Body.EMPTY,
                 Map.of());
@@ -76,20 +141,8 @@ public final class Request {
         return of(HttpMethod.POST, pathWithOptionalQuery).withBody(parsedBody);
     }
 
-    public static Request postJson(String pathWithOptionalQuery, String rawJson) {
-        return of(HttpMethod.POST, pathWithOptionalQuery)
-                .withHeader("Content-Type", "application/json")
-                .withRawBody(rawJson.getBytes(StandardCharsets.UTF_8));
-    }
-
     public static Request put(String pathWithOptionalQuery, Object parsedBody) {
         return of(HttpMethod.PUT, pathWithOptionalQuery).withBody(parsedBody);
-    }
-
-    public static Request putJson(String pathWithOptionalQuery, String rawJson) {
-        return of(HttpMethod.PUT, pathWithOptionalQuery)
-                .withHeader("Content-Type", "application/json")
-                .withRawBody(rawJson.getBytes(StandardCharsets.UTF_8));
     }
 
     public static Request delete(String pathWithOptionalQuery) {
@@ -122,10 +175,6 @@ public final class Request {
 
     public Headers headers() {
         return headers;
-    }
-
-    public Body body() {
-        return body;
     }
 
     public Param query(String name) {
@@ -164,10 +213,7 @@ public final class Request {
     }
 
     public <T> T body(Class<T> type, Consumer<? super T> validator) {
-        Objects.requireNonNull(validator, "validator must not be null");
-        T decoded = body(type);
-        validator.accept(decoded);
-        return decoded;
+        return body(JsonType.of(type), validator);
     }
 
     public <T> T body(JsonType<T> jsonType) {
@@ -196,10 +242,16 @@ public final class Request {
 
     public <T> T body(Function<byte[], T> customDecoder) {
         Objects.requireNonNull(customDecoder, "customDecoder must not be null");
-        byte[] bytes = rawBody();
-        if (bytes.length == 0) {
-            throw new BadRequestException("Request body is required");
-        }
+        byte[] bytes = switch (body) {
+            case Body.Empty() -> throw new BadRequestException("Request body is required");
+            case Body.Raw(byte[] rawBytes, JsonCodec ignored) -> {
+                if (rawBytes.length == 0) {
+                    throw new BadRequestException("Request body is required");
+                }
+                yield rawBytes;
+            }
+            case Body.Parsed(Object parsedValue) -> throw parsedBodyNotRaw(parsedValue);
+        };
         try {
             return customDecoder.apply(bytes);
         } catch (BadRequestException badRequest) {
@@ -211,15 +263,19 @@ public final class Request {
 
     public byte[] rawBody() {
         return switch (body) {
-            case Body.Empty() -> new byte[0];
-            case Body.Raw rawBody -> rawBody.bytes();
-            case Body.Parsed(Object parsedValue) ->
-                    throw new IllegalStateException("Request holds a parsed object, not raw bytes: " + parsedValue.getClass().getName());
+            case Body.Empty() -> EMPTY_BYTES;
+            case Body.Raw(byte[] bytes, JsonCodec ignored) ->
+                    bytes.length == 0 ? EMPTY_BYTES : Arrays.copyOf(bytes, bytes.length);
+            case Body.Parsed(Object parsedValue) -> throw parsedBodyNotRaw(parsedValue);
         };
     }
 
     public String bodyText() {
-        return new String(rawBody(), StandardCharsets.UTF_8);
+        return switch (body) {
+            case Body.Empty() -> "";
+            case Body.Raw(byte[] bytes, JsonCodec ignored) -> new String(bytes, StandardCharsets.UTF_8);
+            case Body.Parsed(Object parsedValue) -> throw parsedBodyNotRaw(parsedValue);
+        };
     }
 
     public <T> Optional<T> attribute(AttributeKey<T> key) {
@@ -238,11 +294,15 @@ public final class Request {
         Objects.requireNonNull(value, "attribute value must not be null");
         Map<AttributeKey<?>, Object> updated = new HashMap<>(attributes);
         updated.put(key, value);
-        return new Request(method, rawPath, routePattern, pathParams, queryParams, headers, body, updated);
+        return new Request(
+                method, rawPath, path, routePattern, pathParams, queryParams, headers, body,
+                Collections.unmodifiableMap(updated));
     }
 
     public Request withHeader(String name, String value) {
-        return new Request(method, rawPath, routePattern, pathParams, queryParams, headers.with(name, value), body, attributes);
+        return new Request(
+                method, rawPath, path, routePattern, pathParams, queryParams,
+                headers.with(name, value), body, attributes);
     }
 
     public Request withQuery(String name, String value) {
@@ -258,48 +318,114 @@ public final class Request {
             combined.add(value);
             updated.put(name, List.copyOf(combined));
         }
-        return new Request(method, rawPath, routePattern, pathParams, updated, headers, body, attributes);
+        return new Request(
+                method, rawPath, path, routePattern, pathParams,
+                Collections.unmodifiableMap(updated), headers, body, attributes);
     }
 
     public Request withBody(Object parsedBody) {
-        return new Request(method, rawPath, routePattern, pathParams, queryParams, headers, new Body.Parsed(parsedBody), attributes);
+        return new Request(
+                method, rawPath, path, routePattern, pathParams, queryParams, headers,
+                new Body.Parsed(parsedBody), attributes);
     }
 
     public Request withRawBody(byte[] rawBytes) {
-        JsonCodec existingCodec = body instanceof Body.Raw raw ? raw.codec() : null;
-        return new Request(method, rawPath, routePattern, pathParams, queryParams, headers, new Body.Raw(rawBytes, existingCodec), attributes);
+        Body nextBody = (rawBytes == null || rawBytes.length == 0)
+                ? Body.EMPTY
+                : new Body.Raw(Arrays.copyOf(rawBytes, rawBytes.length), existingCodec());
+        return new Request(
+                method, rawPath, path, routePattern, pathParams, queryParams, headers, nextBody, attributes);
     }
 
     public Request withTextBody(String text) {
         Objects.requireNonNull(text, "text must not be null");
-        return withHeader("Content-Type", "text/plain; charset=utf-8")
-                .withRawBody(text.getBytes(StandardCharsets.UTF_8));
+        return withTrustedRawBody(text.getBytes(StandardCharsets.UTF_8), Response.TEXT_CONTENT_TYPE);
+    }
+
+    public Request withJsonBody(String rawJson) {
+        Objects.requireNonNull(rawJson, "rawJson must not be null");
+        return withTrustedRawBody(rawJson.getBytes(StandardCharsets.UTF_8), Response.JSON_CONTENT_TYPE);
     }
 
     Request withCodec(JsonCodec codec) {
-        if (codec == null) {
-            return this;
-        }
-        if (body instanceof Body.Raw raw && raw.codec() == null) {
+        if (codec != null && body instanceof Body.Raw(byte[] bytes, JsonCodec existing) && existing == null) {
             return new Request(
-                    method,
-                    rawPath,
-                    routePattern,
-                    pathParams,
-                    queryParams,
-                    headers,
-                    new Body.Raw(raw.internalBytes(), codec),
-                    attributes);
+                    method, rawPath, path, routePattern, pathParams, queryParams, headers,
+                    new Body.Raw(bytes, codec), attributes);
         }
         return this;
     }
 
     Request withRouteMatch(String matchedPattern, Map<String, String> matchedParams) {
-        return new Request(method, rawPath, matchedPattern, matchedParams, queryParams, headers, body, attributes);
+        return new Request(
+                method, rawPath, path, matchedPattern, matchedParams, queryParams, headers, body, attributes);
+    }
+
+    static Map<String, List<String>> parseQuery(String rawQuery) {
+        if (rawQuery == null || rawQuery.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> parsed = new LinkedHashMap<>();
+        int start = 0;
+        while (start <= rawQuery.length()) {
+            int separatorIndex = rawQuery.indexOf('&', start);
+            int end = separatorIndex >= 0 ? separatorIndex : rawQuery.length();
+            if (end > start) {
+                int equalsIndex = rawQuery.indexOf('=', start);
+                String rawKey;
+                String rawValue;
+                if (equalsIndex >= 0 && equalsIndex < end) {
+                    rawKey = rawQuery.substring(start, equalsIndex);
+                    rawValue = rawQuery.substring(equalsIndex + 1, end);
+                } else {
+                    rawKey = rawQuery.substring(start, end);
+                    rawValue = "";
+                }
+                String decodedKey = decodeQueryComponent(rawKey);
+                String decodedValue = decodeQueryComponent(rawValue);
+                parsed.computeIfAbsent(decodedKey, ignored -> new ArrayList<>(1)).add(decodedValue);
+            }
+            if (separatorIndex < 0) {
+                break;
+            }
+            start = separatorIndex + 1;
+        }
+        if (parsed.isEmpty()) {
+            return Map.of();
+        }
+        parsed.replaceAll((ignored, values) -> List.copyOf(values));
+        return Collections.unmodifiableMap(parsed);
+    }
+
+    private Request withTrustedRawBody(byte[] bytes, String contentType) {
+        Body nextBody = bytes.length == 0 ? Body.EMPTY : new Body.Raw(bytes, existingCodec());
+        return new Request(
+                method, rawPath, path, routePattern, pathParams, queryParams,
+                headers.with("Content-Type", contentType), nextBody, attributes);
+    }
+
+    private JsonCodec existingCodec() {
+        return body instanceof Body.Raw(byte[] ignored, JsonCodec codec) ? codec : null;
+    }
+
+    private static IllegalStateException parsedBodyNotRaw(Object parsedValue) {
+        return new IllegalStateException(
+                "Request holds a parsed object, not raw bytes: " + parsedValue.getClass().getName());
+    }
+
+    private static String decodeQueryComponent(String rawValue) {
+        if (rawValue.indexOf('%') < 0 && rawValue.indexOf('+') < 0) {
+            return rawValue;
+        }
+        try {
+            return URLDecoder.decode(rawValue, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException cause) {
+            throw new BadRequestException("Invalid URL encoding in query string", cause);
+        }
     }
 
     private static <T> T decodeRawBody(Body.Raw rawBody, JsonType<T> jsonType) {
-        byte[] bytes = rawBody.internalBytes();
+        byte[] bytes = rawBody.bytes();
         if (bytes.length == 0) {
             throw new BadRequestException("Request body is required");
         }
@@ -313,54 +439,23 @@ public final class Request {
                 throw new BadRequestException("Request body must not be null");
             }
             return decoded;
-        } catch (JsonCodecException cause) {
+        } catch (JsonCodec.CodecException cause) {
             throw new BadRequestException("Invalid JSON request body: " + cause.getMessage(), cause);
         }
     }
 
     @SuppressWarnings("unchecked")
     private static <T> T castParsedBody(Object parsedValue, JsonType<T> jsonType) {
-        return switch (jsonType) {
-            case JsonType.OfClass<T>(Class<T> expectedClass) -> {
-                if (!expectedClass.isInstance(parsedValue)) {
-                    throw new IllegalStateException(
-                            "Parsed body type mismatch: expected " + expectedClass.getName()
-                                    + ", got " + parsedValue.getClass().getName());
-                }
-                yield expectedClass.cast(parsedValue);
-            }
-            case JsonType.OfList<?> listType -> {
-                if (!(parsedValue instanceof List<?> list)) {
-                    throw new IllegalStateException(
-                            "Parsed body type mismatch: expected List, got " + parsedValue.getClass().getName());
-                }
-                yield (T) list;
-            }
-            case JsonType.OfSet<?> setType -> {
-                if (!(parsedValue instanceof Set<?> set)) {
-                    throw new IllegalStateException(
-                            "Parsed body type mismatch: expected Set, got " + parsedValue.getClass().getName());
-                }
-                yield (T) set;
-            }
-            case JsonType.OfMap<?, ?> mapType -> {
-                if (!(parsedValue instanceof Map<?, ?> map)) {
-                    throw new IllegalStateException(
-                            "Parsed body type mismatch: expected Map, got " + parsedValue.getClass().getName());
-                }
-                yield (T) map;
-            }
+        Class<?> expected = switch (jsonType) {
+            case JsonType.OfClass<T>(Class<T> expectedClass) -> expectedClass;
+            case JsonType.OfList<?> listType -> List.class;
+            case JsonType.OfMap<?, ?> mapType -> Map.class;
         };
-    }
-
-    private static Map<String, List<String>> copyQueryParams(Map<String, List<String>> queryParams) {
-        if (queryParams == null || queryParams.isEmpty()) {
-            return Map.of();
+        if (!expected.isInstance(parsedValue)) {
+            throw new IllegalStateException(
+                    "Parsed body type mismatch: expected " + expected.getName()
+                            + ", got " + parsedValue.getClass().getName());
         }
-        Map<String, List<String>> copy = new LinkedHashMap<>(queryParams.size());
-        for (Map.Entry<String, List<String>> entry : queryParams.entrySet()) {
-            copy.put(entry.getKey(), List.copyOf(entry.getValue()));
-        }
-        return Collections.unmodifiableMap(copy);
+        return (T) parsedValue;
     }
 }

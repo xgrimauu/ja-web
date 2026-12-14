@@ -46,30 +46,17 @@ public final class Routes {
 
     public static Routes of(Route... routes) {
         Objects.requireNonNull(routes, "routes must not be null");
-        List<Route> validated = new ArrayList<>(routes.length);
-        for (Route route : routes) {
-            validated.add(Objects.requireNonNull(route, "route must not be null"));
-        }
-        return new Routes(validated);
+        return new Routes(List.of(routes));
     }
 
     public static Routes of(List<Route> routes) {
         Objects.requireNonNull(routes, "routes must not be null");
-        List<Route> validated = new ArrayList<>(routes.size());
-        for (Route route : routes) {
-            validated.add(Objects.requireNonNull(route, "route must not be null"));
-        }
-        return new Routes(validated);
+        return new Routes(List.copyOf(routes));
     }
 
     public static Routes combine(Routes... groups) {
         Objects.requireNonNull(groups, "groups must not be null");
-        List<Route> combined = new ArrayList<>();
-        for (Routes group : groups) {
-            Objects.requireNonNull(group, "route group must not be null");
-            combined.addAll(group.routes);
-        }
-        return new Routes(combined);
+        return combine(List.of(groups));
     }
 
     public static Routes combine(List<Routes> groups) {

@@ -25,13 +25,13 @@ class JaServerIntegrationTest {
     record EchoItem(String value) {
     }
 
+    record UnserializableError(String reason) {
+    }
+
     // Minimal zero-dependency JsonCodec for integration tests.
     static final class TestJsonCodec implements JsonCodec {
         @Override
         public byte[] write(Object value) {
-            if (value instanceof ErrorBody error) {
-                return ErrorJson.encode(error);
-            }
             if (value instanceof EchoItem item) {
                 return ("{\"value\":\"" + item.value() + "\"}").getBytes(StandardCharsets.UTF_8);
             }
@@ -46,7 +46,7 @@ class JaServerIntegrationTest {
                 builder.append(']');
                 return builder.toString().getBytes(StandardCharsets.UTF_8);
             }
-            throw new JsonCodecException("Unsupported test type: " + value.getClass().getName());
+            throw new JsonCodec.CodecException("Unsupported test type: " + value.getClass().getName());
         }
 
         @Override
@@ -55,7 +55,7 @@ class JaServerIntegrationTest {
             String raw = new String(body, StandardCharsets.UTF_8).trim();
             if (type instanceof JsonType.OfClass<?> ofClass && ofClass.type() == EchoItem.class) {
                 if (!raw.startsWith("{\"value\":\"") || !raw.endsWith("\"}")) {
-                    throw new JsonCodecException("Malformed EchoItem JSON");
+                    throw new JsonCodec.CodecException("Malformed EchoItem JSON");
                 }
                 String extracted = raw.substring("{\"value\":\"".length(), raw.length() - "\"}".length());
                 return (T) new EchoItem(extracted);
@@ -64,7 +64,7 @@ class JaServerIntegrationTest {
                     && ofList.elementType() instanceof JsonType.OfClass<?> elementClass
                     && elementClass.type() == String.class) {
                 if (!raw.startsWith("[") || !raw.endsWith("]")) {
-                    throw new JsonCodecException("Malformed JSON array");
+                    throw new JsonCodec.CodecException("Malformed JSON array");
                 }
                 String inner = raw.substring(1, raw.length() - 1).trim();
                 if (inner.isEmpty()) {
@@ -74,13 +74,13 @@ class JaServerIntegrationTest {
                 for (String token : inner.split(",")) {
                     String trimmed = token.trim();
                     if (!trimmed.startsWith("\"") || !trimmed.endsWith("\"")) {
-                        throw new JsonCodecException("Malformed string element");
+                        throw new JsonCodec.CodecException("Malformed string element");
                     }
                     items.add(trimmed.substring(1, trimmed.length() - 1));
                 }
                 return (T) items;
             }
-            throw new JsonCodecException("Unsupported read type: " + type);
+            throw new JsonCodec.CodecException("Unsupported read type: " + type);
         }
     }
 
@@ -253,6 +253,46 @@ class JaServerIntegrationTest {
                     assert future.get() == 200;
                 }
             }
+        }
+    }
+
+    void testFallbackSerializationFailureReturns500Status() throws Exception {
+        ErrorPolicy failingFallbackPolicy = (request, error) -> switch (error) {
+            case JsonCodec.CodecException ignored -> Response.json(400, new UnserializableError("bad-fallback"));
+            default -> null;
+        };
+
+        Router router = Router.of(Routes.of(
+                get("/bad-serialize", request -> Response.ok(new UnserializableError("primary"))),
+                post("/upload", request -> Response.ok(request.body(EchoItem.class)))
+        ));
+
+        ServerConfig config = ServerConfig.defaults(new TestJsonCodec())
+                .withHost("127.0.0.1")
+                .withPort(0)
+                .withMaxBodyBytes(32)
+                .withErrorPolicy(failingFallbackPolicy)
+                .withShutdownGrace(Duration.ofSeconds(1));
+
+        try (JaServer server = JaServer.start(config, router);
+             HttpClient client = HttpClient.newHttpClient()) {
+            URI base = URI.create("http://127.0.0.1:" + server.port());
+
+            // Fallback serialization error must return status 500 matching the 500 JSON payload.
+            HttpResponse<String> failedFallback = client.send(
+                    HttpRequest.newBuilder(base.resolve("/bad-serialize")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assert failedFallback.statusCode() == 500;
+            assert failedFallback.body().contains("\"status\":500");
+
+            // Custom policy returning null still preserves 413 for oversized payloads.
+            HttpResponse<String> tooLarge = client.send(
+                    HttpRequest.newBuilder(base.resolve("/upload"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString("x".repeat(100)))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assert tooLarge.statusCode() == 413;
         }
     }
 }

@@ -1,5 +1,7 @@
 package web;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -38,14 +40,17 @@ public final class Router {
 
     private final Map<String, EnumMap<HttpMethod, Route>> staticRoutes;
     private final TrieNode dynamicRoot;
+    private final boolean hasDynamicRoutes;
     private final List<Route> allRoutes;
 
     private Router(
             Map<String, EnumMap<HttpMethod, Route>> staticRoutes,
             TrieNode dynamicRoot,
+            boolean hasDynamicRoutes,
             List<Route> allRoutes) {
         this.staticRoutes = staticRoutes;
         this.dynamicRoot = dynamicRoot;
+        this.hasDynamicRoutes = hasDynamicRoutes;
         this.allRoutes = List.copyOf(allRoutes);
     }
 
@@ -59,15 +64,18 @@ public final class Router {
         Map<String, EnumMap<HttpMethod, Route>> staticRoutes = new HashMap<>();
         TrieNode dynamicRoot = new TrieNode();
         List<Route> allRoutes = new ArrayList<>();
+        boolean hasDynamic = false;
 
         for (Routes group : groups) {
             Objects.requireNonNull(group, "route group must not be null");
             for (Route route : group.all()) {
-                registerRoute(route, staticRoutes, dynamicRoot);
+                if (registerRoute(route, staticRoutes, dynamicRoot)) {
+                    hasDynamic = true;
+                }
                 allRoutes.add(route);
             }
         }
-        return new Router(staticRoutes, dynamicRoot, allRoutes);
+        return new Router(staticRoutes, dynamicRoot, hasDynamic, allRoutes);
     }
 
     public List<Route> routes() {
@@ -76,17 +84,20 @@ public final class Router {
 
     public Match match(HttpMethod method, String rawPath) {
         Objects.requireNonNull(method, "method must not be null");
-        String normalizedPath = UrlCoding.normalizePath(rawPath);
+        return matchNormalized(method, normalizePath(rawPath));
+    }
 
+    Match matchNormalized(HttpMethod method, String normalizedPath) {
         EnumMap<HttpMethod, Route> staticMethods = staticRoutes.get(normalizedPath);
         if (staticMethods != null) {
             Route exactRoute = staticMethods.get(method);
-            if (exactRoute != null) {
-                return new Match.Matched(exactRoute, normalizedPath, Map.of());
-            }
-            return new Match.MethodNotAllowed(Collections.unmodifiableSet(EnumSet.copyOf(staticMethods.keySet())));
+            return exactRoute != null
+                    ? new Match.Matched(exactRoute, normalizedPath, Map.of())
+                    : methodNotAllowed(staticMethods);
         }
-
+        if (!hasDynamicRoutes) {
+            return NOT_FOUND;
+        }
         List<String> rawSegments = splitSegments(normalizedPath);
         Map<String, String> capturedParams = new LinkedHashMap<>();
         TrieNode matchedNode = matchNode(dynamicRoot, rawSegments, 0, capturedParams);
@@ -95,9 +106,36 @@ public final class Router {
         }
         Route dynamicRoute = matchedNode.methods.get(method);
         if (dynamicRoute == null) {
-            return new Match.MethodNotAllowed(Collections.unmodifiableSet(EnumSet.copyOf(matchedNode.methods.keySet())));
+            return methodNotAllowed(matchedNode.methods);
         }
         return new Match.Matched(dynamicRoute, matchedNode.routePattern, Collections.unmodifiableMap(capturedParams));
+    }
+
+    static String normalizePath(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) {
+            return "/";
+        }
+        String path = rawPath.startsWith("/") ? rawPath : "/" + rawPath;
+        if (path.length() > 1 && path.endsWith("/")) {
+            return path.substring(0, path.length() - 1);
+        }
+        return path;
+    }
+
+    static String decodePathSegment(String rawSegment) {
+        if (rawSegment.indexOf('%') < 0) {
+            return rawSegment;
+        }
+        try {
+            String escapedPlus = rawSegment.replace("+", "%2B");
+            return URLDecoder.decode(escapedPlus, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException cause) {
+            throw new BadRequestException("Invalid URL encoding in path segment: " + rawSegment, cause);
+        }
+    }
+
+    private static Match methodNotAllowed(EnumMap<HttpMethod, Route> methods) {
+        return new Match.MethodNotAllowed(Collections.unmodifiableSet(EnumSet.copyOf(methods.keySet())));
     }
 
     private static TrieNode matchNode(
@@ -119,7 +157,7 @@ public final class Router {
         }
 
         if (current.paramChild != null && !rawSegment.isEmpty()) {
-            String decodedSegment = UrlCoding.decodePathSegment(rawSegment);
+            String decodedSegment = decodePathSegment(rawSegment);
             capturedParams.put(current.paramName, decodedSegment);
             TrieNode match = matchNode(current.paramChild, rawSegments, depth + 1, capturedParams);
             if (match != null) {
@@ -131,7 +169,7 @@ public final class Router {
         return null;
     }
 
-    private static void registerRoute(
+    private static boolean registerRoute(
             Route route,
             Map<String, EnumMap<HttpMethod, Route>> staticRoutes,
             TrieNode dynamicRoot) {
@@ -169,7 +207,7 @@ public final class Router {
             if (methods.putIfAbsent(route.method(), route) != null) {
                 throw new IllegalArgumentException("Duplicate route: " + route.method() + " " + normalizedPath);
             }
-            return;
+            return false;
         }
 
         TrieNode current = dynamicRoot;
@@ -194,6 +232,7 @@ public final class Router {
             throw new IllegalArgumentException("Duplicate route: " + route.method() + " " + normalizedPath);
         }
         current.routePattern = normalizedPath;
+        return true;
     }
 
     private static List<String> splitSegments(String normalizedPath) {

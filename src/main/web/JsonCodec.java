@@ -1,18 +1,21 @@
 package web;
 
-import java.util.List;
-
 public interface JsonCodec {
 
-    byte[] write(Object value) throws JsonCodecException;
+    final class CodecException extends RuntimeException {
 
-    <T> T read(byte[] body, JsonType<T> type) throws JsonCodecException;
+        private static final long serialVersionUID = 1L;
 
-    default <T> T read(byte[] body, Class<T> type) throws JsonCodecException {
-        return read(body, JsonType.of(type));
+        public CodecException(String message) {
+            super(message);
+        }
+
+        public CodecException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
-    default <E> List<E> readList(byte[] body, Class<E> elementType) throws JsonCodecException {
-        return read(body, JsonType.listOf(elementType));
-    }
+    byte[] write(Object value) throws CodecException;
+
+    <T> T read(byte[] body, JsonType<T> type) throws CodecException;
 }

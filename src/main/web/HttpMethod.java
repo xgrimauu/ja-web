@@ -13,18 +13,31 @@ public enum HttpMethod {
     OPTIONS;
 
     public static Optional<HttpMethod> parse(String rawMethod) {
-        if (rawMethod == null || rawMethod.isBlank()) {
-            return Optional.empty();
+        return Optional.ofNullable(parseOrNull(rawMethod));
+    }
+
+    static HttpMethod parseOrNull(String rawMethod) {
+        if (rawMethod == null || rawMethod.isEmpty()) {
+            return null;
         }
-        return switch (rawMethod.trim().toUpperCase(Locale.ROOT)) {
-            case "GET" -> Optional.of(GET);
-            case "POST" -> Optional.of(POST);
-            case "PUT" -> Optional.of(PUT);
-            case "PATCH" -> Optional.of(PATCH);
-            case "DELETE" -> Optional.of(DELETE);
-            case "HEAD" -> Optional.of(HEAD);
-            case "OPTIONS" -> Optional.of(OPTIONS);
-            default -> Optional.empty();
+        HttpMethod exact = matchExact(rawMethod);
+        if (exact != null) {
+            return exact;
+        }
+        String normalized = rawMethod.trim().toUpperCase(Locale.ROOT);
+        return normalized.equals(rawMethod) ? null : matchExact(normalized);
+    }
+
+    private static HttpMethod matchExact(String method) {
+        return switch (method) {
+            case "GET" -> GET;
+            case "POST" -> POST;
+            case "PUT" -> PUT;
+            case "PATCH" -> PATCH;
+            case "DELETE" -> DELETE;
+            case "HEAD" -> HEAD;
+            case "OPTIONS" -> OPTIONS;
+            default -> null;
         };
     }
 }

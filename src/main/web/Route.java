@@ -1,6 +1,7 @@
 package web;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -10,7 +11,7 @@ public record Route(HttpMethod method, String path, Handler handler, List<Middle
         Objects.requireNonNull(method, "method must not be null");
         Objects.requireNonNull(path, "path must not be null");
         Objects.requireNonNull(handler, "handler must not be null");
-        path = UrlCoding.normalizePath(path);
+        path = Router.normalizePath(path);
         middleware = middleware == null ? List.of() : List.copyOf(middleware);
     }
 
@@ -19,7 +20,7 @@ public record Route(HttpMethod method, String path, Handler handler, List<Middle
     }
 
     public Route prefix(String pathPrefix) {
-        return new Route(method, UrlCoding.joinPaths(pathPrefix, path), handler, middleware);
+        return new Route(method, joinPaths(pathPrefix, path), handler, middleware);
     }
 
     public Route with(Middleware... outerMiddleware) {
@@ -27,11 +28,22 @@ public record Route(HttpMethod method, String path, Handler handler, List<Middle
         if (outerMiddleware.length == 0) {
             return this;
         }
-        List<Middleware> combined = new ArrayList<>(outerMiddleware.length + middleware.size());
-        for (Middleware item : outerMiddleware) {
-            combined.add(Objects.requireNonNull(item, "middleware entry must not be null"));
+        if (middleware.isEmpty()) {
+            return new Route(method, path, handler, List.of(outerMiddleware));
         }
+        List<Middleware> combined = new ArrayList<>(outerMiddleware.length + middleware.size());
+        Collections.addAll(combined, outerMiddleware);
         combined.addAll(middleware);
         return new Route(method, path, handler, combined);
+    }
+
+    private static String joinPaths(String prefix, String path) {
+        String normalizedPrefix = (prefix == null || prefix.isEmpty() || "/".equals(prefix))
+                ? ""
+                : Router.normalizePath(prefix);
+        if (path == null || path.isEmpty() || "/".equals(path)) {
+            return normalizedPrefix.isEmpty() ? "/" : normalizedPrefix;
+        }
+        return normalizedPrefix + Router.normalizePath(path);
     }
 }

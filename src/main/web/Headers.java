@@ -8,12 +8,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 
 public final class Headers {
 
     public static final Headers EMPTY = new Headers(Map.of());
 
     private record Entry(String canonicalName, List<String> values) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Entry otherEntry && values.equals(otherEntry.values);
+        }
+
+        @Override
+        public int hashCode() {
+            return values.hashCode();
+        }
     }
 
     private final Map<String, Entry> entriesByLowerName;
@@ -30,7 +40,7 @@ public final class Headers {
         if (rawHeaders == null || rawHeaders.isEmpty()) {
             return EMPTY;
         }
-        Map<String, Entry> normalized = new LinkedHashMap<>();
+        Map<String, Entry> normalized = LinkedHashMap.newLinkedHashMap(rawHeaders.size());
         for (Map.Entry<String, List<String>> entry : rawHeaders.entrySet()) {
             String headerName = entry.getKey();
             List<String> headerValues = entry.getValue();
@@ -38,8 +48,16 @@ public final class Headers {
                 continue;
             }
             String lowerName = headerName.toLowerCase(Locale.ROOT);
-            List<String> copiedValues = new ArrayList<>();
             Entry existing = normalized.get(lowerName);
+            if (existing == null && headerValues.size() == 1) {
+                String single = headerValues.getFirst();
+                if (single != null) {
+                    normalized.put(lowerName, new Entry(headerName, List.of(single)));
+                }
+                continue;
+            }
+            List<String> copiedValues = new ArrayList<>(
+                    (existing != null ? existing.values().size() : 0) + headerValues.size());
             if (existing != null) {
                 copiedValues.addAll(existing.values());
             }
@@ -75,8 +93,12 @@ public final class Headers {
     public Headers with(String name, String value) {
         Objects.requireNonNull(name, "header name must not be null");
         Objects.requireNonNull(value, "header value must not be null");
+        String lowerName = name.toLowerCase(Locale.ROOT);
+        if (entriesByLowerName.isEmpty()) {
+            return new Headers(Map.of(lowerName, new Entry(name, List.of(value))));
+        }
         Map<String, Entry> updated = new LinkedHashMap<>(entriesByLowerName);
-        updated.put(name.toLowerCase(Locale.ROOT), new Entry(name, List.of(value)));
+        updated.put(lowerName, new Entry(name, List.of(value)));
         return new Headers(Collections.unmodifiableMap(updated));
     }
 
@@ -84,6 +106,9 @@ public final class Headers {
         Objects.requireNonNull(name, "header name must not be null");
         Objects.requireNonNull(value, "header value must not be null");
         String lowerName = name.toLowerCase(Locale.ROOT);
+        if (entriesByLowerName.isEmpty()) {
+            return new Headers(Map.of(lowerName, new Entry(name, List.of(value))));
+        }
         Map<String, Entry> updated = new LinkedHashMap<>(entriesByLowerName);
         Entry existing = updated.get(lowerName);
         if (existing == null) {
@@ -101,11 +126,17 @@ public final class Headers {
         if (entriesByLowerName.isEmpty()) {
             return Map.of();
         }
-        Map<String, List<String>> result = new LinkedHashMap<>(entriesByLowerName.size());
+        Map<String, List<String>> result = LinkedHashMap.newLinkedHashMap(entriesByLowerName.size());
         for (Entry entry : entriesByLowerName.values()) {
             result.put(entry.canonicalName(), entry.values());
         }
         return Collections.unmodifiableMap(result);
+    }
+
+    void forEach(BiConsumer<String, List<String>> action) {
+        for (Entry entry : entriesByLowerName.values()) {
+            action.accept(entry.canonicalName(), entry.values());
+        }
     }
 
     public boolean isEmpty() {
@@ -114,31 +145,13 @@ public final class Headers {
 
     @Override
     public boolean equals(Object other) {
-        if (this == other) {
-            return true;
-        }
-        if (!(other instanceof Headers otherHeaders)) {
-            return false;
-        }
-        if (entriesByLowerName.size() != otherHeaders.entriesByLowerName.size()) {
-            return false;
-        }
-        for (Map.Entry<String, Entry> entry : entriesByLowerName.entrySet()) {
-            Entry otherEntry = otherHeaders.entriesByLowerName.get(entry.getKey());
-            if (otherEntry == null || !entry.getValue().values().equals(otherEntry.values())) {
-                return false;
-            }
-        }
-        return true;
+        return other instanceof Headers otherHeaders
+                && entriesByLowerName.equals(otherHeaders.entriesByLowerName);
     }
 
     @Override
     public int hashCode() {
-        int hash = 0;
-        for (Map.Entry<String, Entry> entry : entriesByLowerName.entrySet()) {
-            hash += entry.getKey().hashCode() ^ entry.getValue().values().hashCode();
-        }
-        return hash;
+        return entriesByLowerName.hashCode();
     }
 
     @Override
