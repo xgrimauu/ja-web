@@ -17,7 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public final class JaServer implements AutoCloseable {
+public final class MokaServer implements AutoCloseable {
 
     public static final class PayloadTooLargeException extends RuntimeException {
 
@@ -44,23 +44,23 @@ public final class JaServer implements AutoCloseable {
     private final ExecutorService requestExecutor;
     private final AtomicBoolean stopped = new AtomicBoolean(false);
 
-    private JaServer(HttpApp app, HttpServer httpServer, ExecutorService requestExecutor) {
+    private MokaServer(HttpApp app, HttpServer httpServer, ExecutorService requestExecutor) {
         this.app = app;
         this.httpServer = httpServer;
         this.requestExecutor = requestExecutor;
     }
 
-    public static JaServer start(ServerConfig config, Router router) throws IOException {
+    public static MokaServer start(ServerConfig config, Router router) throws IOException {
         return start(HttpApp.of(config, router));
     }
 
-    public static JaServer start(HttpApp app) throws IOException {
+    public static MokaServer start(HttpApp app) throws IOException {
         Objects.requireNonNull(app, "app must not be null");
         ServerConfig config = app.config();
         InetSocketAddress bindAddress = new InetSocketAddress(config.host(), config.port());
         HttpServer httpServer = HttpServer.create(bindAddress, config.backlog());
         ExecutorService requestExecutor = Executors.newVirtualThreadPerTaskExecutor();
-        JaServer server = new JaServer(app, httpServer, requestExecutor);
+        MokaServer server = new MokaServer(app, httpServer, requestExecutor);
         httpServer.setExecutor(requestExecutor);
         httpServer.createContext("/", server::handleExchange);
         httpServer.start();

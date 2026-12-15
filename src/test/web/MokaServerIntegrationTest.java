@@ -20,7 +20,7 @@ import static web.Routes.get;
 import static web.Routes.head;
 import static web.Routes.post;
 
-class JaServerIntegrationTest {
+class MokaServerIntegrationTest {
 
     record EchoItem(String value) {
     }
@@ -98,7 +98,7 @@ class JaServerIntegrationTest {
                 .withPort(0)
                 .withShutdownGrace(Duration.ofSeconds(1));
 
-        try (JaServer server = JaServer.start(config, router);
+        try (MokaServer server = MokaServer.start(config, router);
              HttpClient client = HttpClient.newHttpClient()) {
             URI base = URI.create("http://127.0.0.1:" + server.port());
 
@@ -159,7 +159,7 @@ class JaServerIntegrationTest {
                 .withMaxBodyBytes(64)
                 .withShutdownGrace(Duration.ofSeconds(1));
 
-        try (JaServer server = JaServer.start(config, router);
+        try (MokaServer server = MokaServer.start(config, router);
              HttpClient client = HttpClient.newHttpClient()) {
             URI base = URI.create("http://127.0.0.1:" + server.port());
 
@@ -274,7 +274,7 @@ class JaServerIntegrationTest {
                 .withErrorPolicy(failingFallbackPolicy)
                 .withShutdownGrace(Duration.ofSeconds(1));
 
-        try (JaServer server = JaServer.start(config, router);
+        try (MokaServer server = MokaServer.start(config, router);
              HttpClient client = HttpClient.newHttpClient()) {
             URI base = URI.create("http://127.0.0.1:" + server.port());
 

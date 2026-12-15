@@ -1,5 +1,5 @@
 org = "com.xavi"
-name = "ja-web"
+name = "moka-web"
 java = 25
 
 [lint]

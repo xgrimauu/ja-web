@@ -159,7 +159,7 @@ class HttpAppTest {
                     throw new InsufficientCreditsException("No credits");
                 }),
                 get("/too-large", request -> {
-                    throw new JaServer.PayloadTooLargeException(64);
+                    throw new MokaServer.PayloadTooLargeException(64);
                 }),
                 get("/bad", request -> {
                     throw new BadRequestException("Missing field");

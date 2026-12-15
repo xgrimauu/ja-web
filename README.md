@@ -1,26 +1,26 @@
-# ja-web
+# moka-web
 
 Zero-dependency, reflection-free JSON web library for Java 25, built on `jdk.httpserver` and virtual threads in 17 source files.
 
-`ja-web` separates server and middleware configuration from endpoint declarations. Domain controllers return immutable `Routes` data with zero knowledge of ports, authentication middleware, error policies, or JSON libraries.
+`moka-web` separates server and middleware configuration from endpoint declarations. Domain controllers return immutable `Routes` data with zero knowledge of ports, authentication middleware, error policies, or JSON libraries.
 
-## Part of the ja ecosystem
+## Part of the moka ecosystem
 
-`ja-web` is built for [ja](https://github.com/xgrimauu/ja), a fast Java toolchain designed around flat project layouts, a static `ja.toml` manifest, SHA-256 lockfiles, a warm 128 MB compiler worker, and zero-reflection test discovery.
+`moka-web` is built for [moka](https://github.com/xgrimauu/moka), a fast Java toolchain designed around flat project layouts, a static `moka.toml` manifest, SHA-256 lockfiles, a warm 128 MB compiler worker, and zero-reflection test discovery.
 
-The `ja` ecosystem grows as small, focused, reflection-free Java 25 source libraries distributed as pinned Git repositories instead of heavyweight frameworks:
+The `moka` ecosystem grows as small, focused, reflection-free Java 25 source libraries distributed as pinned Git repositories instead of heavyweight frameworks:
 
-- [ja](https://github.com/xgrimauu/ja) is the main build, test, lint, and packaging toolchain.
-- [ja-web](https://github.com/xgrimauu/ja-web) is this library, keeping HTTP routing, middleware, error mapping, and in-memory handler tests explicit and fast.
-- [ja-arch](https://github.com/xgrimauu/ja-arch) enforces package boundaries and controller method-return rules in one Java 25 file using `java.lang.classfile`.
+- [moka](https://github.com/xgrimauu/moka) is the main build, test, lint, and packaging toolchain.
+- [moka-web](https://github.com/xgrimauu/moka-web) is this library, keeping HTTP routing, middleware, error mapping, and in-memory handler tests explicit and fast.
+- [moka-arch](https://github.com/xgrimauu/moka-arch) enforces package boundaries and controller method-return rules in one Java 25 file using `java.lang.classfile`.
 
-Read [MANIFESTO.md](https://github.com/xgrimauu/ja/blob/main/MANIFESTO.md) for the full design philosophy and [docs/agents.md](https://github.com/xgrimauu/ja/blob/main/docs/agents.md) for idiomatic `ja-web` patterns when working with coding agents.
+Read [MANIFESTO.md](https://github.com/xgrimauu/moka/blob/main/MANIFESTO.md) for the full design philosophy and [docs/agents.md](https://github.com/xgrimauu/moka/blob/main/docs/agents.md) for idiomatic `moka-web` patterns when working with coding agents.
 
-## The ja manifesto
+## The Moka manifesto
 
 Java is a fast, capable language hidden under twenty years of build-tool and framework cargo cult. Modern OpenJDK starts in under 100 milliseconds and ships records, sealed interfaces, pattern matching, virtual threads, `HttpServer`, `HttpClient`, and `java.lang.classfile` in the standard library.
 
-`ja` and its libraries follow six principles:
+`moka` and its libraries follow six principles:
 
 1. Flat projects and static manifests replace nested folder trees and imperative build scripts.
 2. Explicit code beats hidden runtime magic, classpath scanning, and bytecode proxies.
@@ -29,26 +29,26 @@ Java is a fast, capable language hidden under twenty years of build-tool and fra
 5. Small, focused libraries replace 40-megabyte monolith frameworks.
 6. Boring, top-to-bottom Java code is easier for teammates to debug and easier for agents to edit safely.
 
-`ja-web` applies these rules directly to HTTP services. OpenJDK 25 already includes `jdk.httpserver` and virtual threads, so serving JSON endpoints needs 17 plain Java files and zero external JARs.
+`moka-web` applies these rules directly to HTTP services. OpenJDK 25 already includes `jdk.httpserver` and virtual threads, so serving JSON endpoints needs 17 plain Java files and zero external JARs.
 
 ## Usage
 
-Install [ja](https://github.com/xgrimauu/ja) on macOS or Linux with JDK 25 if it is not installed yet:
+Install [moka](https://github.com/xgrimauu/moka) on macOS or Linux with JDK 25 if it is not installed yet:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/xgrimauu/ja/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/xgrimauu/moka/main/install.sh | sh
 ```
 
-Add `ja-web` as a local or pinned Git source dependency in `ja.toml`:
+Add `moka-web` as a local or pinned Git source dependency in `moka.toml`:
 
 ```sh
-ja add github.com/xgrimauu/ja-web@v0.1.0
+moka add github.com/xgrimauu/moka-web@v0.1.0
 ```
 
 For local development against a sibling checkout:
 
 ```sh
-ja add ../ja-web
+moka add ../moka-web
 ```
 
 ### Declare endpoints per domain
@@ -112,7 +112,7 @@ Router router = Router.of(
     internalJobsController.routes().with(internalAuth)
 );
 
-JaServer server = JaServer.start(config, router);
+MokaServer server = MokaServer.start(config, router);
 ```
 
 ### Test with zero sockets
@@ -135,22 +135,22 @@ All numbers below were measured locally on Apple Silicon with Temurin JDK 25.0.2
 | Loopback throughput at 64 concurrent keep-alive clients | 157,407 req/s, within 6% of raw `jdk.httpserver` |
 | Library footprint | 17 Java files, 72.6 KiB, 0 external JARs |
 
-## Drawbacks and what larger frameworks have that ja-web does not
+## Drawbacks and what larger frameworks have that moka-web does not
 
-`ja-web` trades built-in protocol breadth for explicit wiring, fast boot, and zero external dependencies. Consider Jetty, Netty, Undertow, or Spring Web if you need any of the capabilities below:
+`moka-web` trades built-in protocol breadth for explicit wiring, fast boot, and zero external dependencies. Consider Jetty, Netty, Undertow, or Spring Web if you need any of the capabilities below:
 
-- HTTP/1.1 only. `ja-web` runs on `jdk.httpserver`, which does not support HTTP/2 multiplexing, HTTP/3, or WebSockets.
-- No built-in TLS termination. Terminate HTTPS at a reverse proxy or load balancer in front of `JaServer`.
-- No bundled JSON serializer. `ja-web` defines a tiny `JsonCodec` interface so you plug in Jackson, Gson, or a hand-written serializer without forcing a runtime dependency.
-- No streaming multipart upload or server-sent events helper out of the box. `ja-web` buffers request bodies up to `maxBodyBytes` and focuses on JSON request and response APIs.
+- HTTP/1.1 only. `moka-web` runs on `jdk.httpserver`, which does not support HTTP/2 multiplexing, HTTP/3, or WebSockets.
+- No built-in TLS termination. Terminate HTTPS at a reverse proxy or load balancer in front of `MokaServer`.
+- No bundled JSON serializer. `moka-web` defines a tiny `JsonCodec` interface so you plug in Jackson, Gson, or a hand-written serializer without forcing a runtime dependency.
+- No streaming multipart upload or server-sent events helper out of the box. `moka-web` buffers request bodies up to `maxBodyBytes` and focuses on JSON request and response APIs.
 - No annotation scanning or automatic OpenAPI generation. Routes are registered explicitly as Java values in `Routes.of` and `Router.of`.
-- Java 25 requirement. `ja-web` targets modern Java 25 records, sealed interfaces, and virtual threads.
+- Java 25 requirement. `moka-web` targets modern Java 25 records, sealed interfaces, and virtual threads.
 
 ## Verification
 
 Run strict lint and tests in this repository:
 
 ```sh
-ja lint --strict
-ja test
+moka lint --strict
+moka test
 ```
