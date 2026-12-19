@@ -31,7 +31,7 @@ public sealed interface Response permits Response.Json, Response.Empty, Response
             return builder.toString();
         }
 
-        private static void appendJsonString(StringBuilder builder, String value) {
+        static void appendJsonString(StringBuilder builder, String value) {
             if (value == null) {
                 builder.append("null");
                 return;

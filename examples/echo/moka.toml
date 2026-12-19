@@ -1,0 +1,6 @@
+org = "com.example"
+name = "echo"
+java = 25
+
+[dependencies]
+moka-web = "../.."

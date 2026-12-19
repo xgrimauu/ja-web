@@ -39,20 +39,19 @@ public record ServerConfig(
     }
 
     public static ServerConfig defaults() {
+        return defaults(DefaultJsonCodec.INSTANCE);
+    }
+
+    public static ServerConfig defaults(JsonCodec jsonCodec) {
         return new ServerConfig(
                 DEFAULT_HOST,
                 DEFAULT_PORT,
                 0,
                 DEFAULT_MAX_BODY_BYTES,
                 DEFAULT_SHUTDOWN_GRACE,
-                null,
+                Objects.requireNonNull(jsonCodec, "jsonCodec must not be null"),
                 List.of(),
                 ErrorPolicy.defaults());
-    }
-
-    public static ServerConfig defaults(JsonCodec jsonCodec) {
-        Objects.requireNonNull(jsonCodec, "jsonCodec must not be null");
-        return defaults().withJsonCodec(jsonCodec);
     }
 
     public ServerConfig withHost(String newHost) {

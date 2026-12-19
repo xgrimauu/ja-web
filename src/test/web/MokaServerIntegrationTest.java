@@ -94,6 +94,7 @@ class MokaServerIntegrationTest {
         ));
 
         ServerConfig config = ServerConfig.defaults()
+                .withJsonCodec(null)
                 .withHost("127.0.0.1")
                 .withPort(0)
                 .withShutdownGrace(Duration.ofSeconds(1));
@@ -267,7 +268,7 @@ class MokaServerIntegrationTest {
                 post("/upload", request -> Response.ok(request.body(EchoItem.class)))
         ));
 
-        ServerConfig config = ServerConfig.defaults(new TestJsonCodec())
+        ServerConfig config = ServerConfig.defaults().withJsonCodec(new TestJsonCodec())
                 .withHost("127.0.0.1")
                 .withPort(0)
                 .withMaxBodyBytes(32)
